@@ -250,7 +250,32 @@ static void CallExportSkeletalMesh(const CSkeletalMesh* Mesh)
 		ExportPsk(Mesh);
 		break;
 	case EExportMeshFormat::gltf:
-		ExportSkeletalMeshGLTF(Mesh);
+		// The interactive skeletal-mesh viewer attaches -anim through
+		// GForceAnimSet before exporting glTF.  Batch export used to skip that
+		// step, leaving ExportSkeletalMeshGLTF with no animation even though the
+		// requested AnimSet had already been loaded and converted.  Keep the
+		// attachment local to this export so a later mesh cannot inherit it.
+		{
+			CSkeletalMesh* MutableMesh = const_cast<CSkeletalMesh*>(Mesh);
+			const CAnimSet* PreviousAnim = MutableMesh->Anim;
+#if RENDERING
+			if (GForceAnimSet)
+			{
+				if (GForceAnimSet->IsA("MeshAnimation"))
+					MutableMesh->Anim = static_cast<const UMeshAnimation*>(GForceAnimSet)->ConvertedAnim;
+#if UNREAL3
+				else if (GForceAnimSet->IsA("AnimSet"))
+					MutableMesh->Anim = static_cast<const UAnimSet*>(GForceAnimSet)->ConvertedAnim;
+#endif
+#if UNREAL4
+				else if (GForceAnimSet->IsA("Skeleton"))
+					MutableMesh->Anim = static_cast<const USkeleton*>(GForceAnimSet)->ConvertedAnim;
+#endif
+			}
+#endif // RENDERING
+			ExportSkeletalMeshGLTF(Mesh);
+			MutableMesh->Anim = PreviousAnim;
+		}
 		break;
 	case EExportMeshFormat::md5:
 		ExportMd5Mesh(Mesh);

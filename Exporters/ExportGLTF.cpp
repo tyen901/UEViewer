@@ -58,19 +58,21 @@ static void ExportMaterial(UUnrealMaterial* Mat, FArchive& Ar, int index, bool b
 
 inline void TransformPosition(CVec3& pos)
 {
-	Exchange(pos[1], pos[2]);
+	// UEViewer's converted Mirror's Edge meshes are -Y up and +Z forward.
+	// Emit a standards-compliant glTF basis: +Y up and +Z forward. Unreal's
+	// glTF importer then maps this to the project basis: +Z up and +Y forward.
+	pos[1] *= -1.0f;
 	pos.Scale(0.01f);
 }
 
 inline void TransformDirection(CVec3& vec)
 {
-	Exchange(vec[1], vec[2]);
+	vec[1] *= -1.0f;
 }
 
 inline void TransformRotation(CQuat& q)
 {
-	Exchange(q.Y, q.Z);		// same logic as for vector
-//??	q.W *= -1;				// changing left-handed to right-handed, so inverse rotation - works correctly without this line
+	q.Y *= -1.0f;			// same basis change as vectors
 }
 
 struct BufferData
@@ -160,6 +162,8 @@ struct GLTFExportContext
 	const char* MeshName;
 	const CSkeletalMesh* SkelMesh;
 	const CStaticMesh* StatMesh;
+	int LodIndex;
+	TArray<const CMorphTarget*> MorphTargets;
 
 	TArray<BufferData> Data;
 
@@ -246,6 +250,14 @@ static void ExportSection(GLTFExportContext& Context, const CBaseMeshLod& Lod, c
 		UVBufIndex[i] = Context.Data.AddZeroed();
 	}
 
+	TArray<int> MorphPositionBufIndex;
+	TArray<int> MorphNormalBufIndex;
+	for (int i = 0; i < Context.MorphTargets.Num(); i++)
+	{
+		MorphPositionBufIndex.Add(Context.Data.AddZeroed());
+		MorphNormalBufIndex.Add(Context.Data.AddZeroed());
+	}
+
 	BufferData& IndexBuf = Context.Data[IndexBufIndex];
 	BufferData& PositionBuf = Context.Data[PositionBufIndex];
 	BufferData& NormalBuf = Context.Data[NormalBufIndex];
@@ -314,6 +326,43 @@ static void ExportSection(GLTFExportContext& Context, const CBaseMeshLod& Lod, c
 		if (newIndex != -1)
 		{
 			revIndexMap[newIndex] = i;
+		}
+	}
+
+	// glTF morph target accessors are dense and local to each primitive, while
+	// Unreal stores sparse deltas using mesh-wide vertex indices. Expand and
+	// remap each target here so every primitive has the same ordered target set.
+	for (int MorphIndex = 0; MorphIndex < Context.MorphTargets.Num(); MorphIndex++)
+	{
+		const CMorphTarget* Morph = Context.MorphTargets[MorphIndex];
+		const CMorphLod& MorphLod = Morph->Lods[Context.LodIndex];
+		TArray<CVec3> PositionDeltas;
+		TArray<CVec3> NormalDeltas;
+		PositionDeltas.AddZeroed(Lod.NumVerts);
+		NormalDeltas.AddZeroed(Lod.NumVerts);
+		for (int DeltaIndex = 0; DeltaIndex < MorphLod.Vertices.Num(); DeltaIndex++)
+		{
+			const CMorphVertex& Delta = MorphLod.Vertices[DeltaIndex];
+			if (Delta.VertexIndex >= 0 && Delta.VertexIndex < Lod.NumVerts)
+			{
+				PositionDeltas[Delta.VertexIndex] = Delta.PositionDelta;
+				NormalDeltas[Delta.VertexIndex] = Delta.NormalDelta;
+			}
+		}
+
+		BufferData& MorphPositionBuf = Context.Data[MorphPositionBufIndex[MorphIndex]];
+		BufferData& MorphNormalBuf = Context.Data[MorphNormalBufIndex[MorphIndex]];
+		MorphPositionBuf.Setup(numLocalVerts, "VEC3", BufferData::FLOAT, sizeof(CVec3));
+		MorphNormalBuf.Setup(numLocalVerts, "VEC3", BufferData::FLOAT, sizeof(CVec3));
+		for (int VertexIndex = 0; VertexIndex < numLocalVerts; VertexIndex++)
+		{
+			const int SourceVertexIndex = revIndexMap[VertexIndex];
+			CVec3 PositionDelta = PositionDeltas[SourceVertexIndex];
+			CVec3 NormalDelta = NormalDeltas[SourceVertexIndex];
+			TransformPosition(PositionDelta);
+			TransformDirection(NormalDelta);
+			MorphPositionBuf.Put(PositionDelta);
+			MorphNormalBuf.Put(NormalDelta);
 		}
 	}
 
@@ -444,6 +493,21 @@ static void ExportSection(GLTFExportContext& Context, const CBaseMeshLod& Lod, c
 
 	Ar.Printf(
 		"          },\n"
+	);
+	if (Context.MorphTargets.Num())
+	{
+		Ar.Printf("          \"targets\" : [\n");
+		for (int MorphIndex = 0; MorphIndex < Context.MorphTargets.Num(); MorphIndex++)
+		{
+			Ar.Printf(
+				"            { \"POSITION\" : %d, \"NORMAL\" : %d }%s\n",
+				MorphPositionBufIndex[MorphIndex], MorphNormalBufIndex[MorphIndex],
+				MorphIndex < Context.MorphTargets.Num()-1 ? "," : ""
+			);
+		}
+		Ar.Printf("          ],\n");
+	}
+	Ar.Printf(
 		"          \"indices\" : %d,\n"
 		"          \"material\" : %d\n"
 		"        }%s\n",
@@ -877,8 +941,23 @@ static void ExportMeshLod(GLTFExportContext& Context, const CBaseMeshLod& Lod, c
 	{
 		ExportSection(Context, Lod, Verts, i, Ar);
 	}
+	Ar.Printf("      ],\n");
+	if (Context.MorphTargets.Num())
+	{
+		Ar.Printf("      \"weights\" : [ ");
+		for (int MorphIndex = 0; MorphIndex < Context.MorphTargets.Num(); MorphIndex++)
+		{
+			Ar.Printf("0%s", MorphIndex < Context.MorphTargets.Num()-1 ? ", " : "");
+		}
+		Ar.Printf(" ],\n      \"extras\" : { \"targetNames\" : [ ");
+		for (int MorphIndex = 0; MorphIndex < Context.MorphTargets.Num(); MorphIndex++)
+		{
+			Ar.Printf("\"%s\"%s", *Context.MorphTargets[MorphIndex]->Name,
+				MorphIndex < Context.MorphTargets.Num()-1 ? ", " : "");
+		}
+		Ar.Printf(" ] },\n");
+	}
 	Ar.Printf(
-		"      ],\n"
 		"      \"name\" : \"%s\"\n"
 		"    }\n"
 		"  ],\n",
@@ -1018,6 +1097,15 @@ void ExportSkeletalMeshGLTF(const CSkeletalMesh* Mesh)
 			GLTFExportContext Context;
 			Context.MeshName = meshName;
 			Context.SkelMesh = Mesh;
+			Context.LodIndex = Lod;
+			for (int MorphIndex = 0; MorphIndex < Mesh->Morphs.Num(); MorphIndex++)
+			{
+				const CMorphTarget* Morph = Mesh->Morphs[MorphIndex];
+				if (Morph && Morph->Lods.IsValidIndex(Lod) && Morph->Lods[Lod].Vertices.Num())
+				{
+					Context.MorphTargets.Add(Morph);
+				}
+			}
 
 			FArchive* Ar2 = CreateExportArchive(OriginalMesh, EFileArchiveOptions::Default, "%s.bin", meshName);
 			assert(Ar2);
