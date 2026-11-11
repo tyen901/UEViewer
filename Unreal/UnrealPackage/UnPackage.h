@@ -376,6 +376,7 @@ public:
 	int FindExportForImport(const char *ObjectName, const char *ClassName, UnPackage *ImporterPackage, int ImporterIndex);
 	bool CompareObjectPaths(int PackageIndex, UnPackage *RefPackage, int RefPackageIndex) const;
 
+	UObject* CreateReference(int index);
 	UObject* CreateExport(int index);
 	UObject* CreateImport(int index);
 

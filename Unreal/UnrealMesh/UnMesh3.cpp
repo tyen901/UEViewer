@@ -4,6 +4,7 @@
 
 #include "UnCore.h"
 #include "UnObject.h"
+#include "UnrealPackage/UnPackage.h"
 #include "UnMesh3.h"
 #include "UnMeshTypes.h"
 #include "UnMathTools.h"			// for FRotator to FCoords
@@ -1982,7 +1983,25 @@ void USkeletalMesh3::Serialize(FArchive &Ar)
 		Ar << ConservativeBounds << PerBoneBounds;
 	}
 #endif // BATMAN
-	Ar << Materials;
+#if MEDGE
+	if (Ar.Game == GAME_MirrorEdge)
+	{
+		TArray<int32> SourceMaterials;
+		Ar << SourceMaterials;
+		appPrintf("UMODEL_SOURCE_MATERIALS\t%s\t%d\t%d", *Package->GetFilename(), PackageIndex, SourceMaterials.Num());
+		for (int Index = 0; Index < SourceMaterials.Num(); ++Index)
+			appPrintf("\t%d", SourceMaterials[Index]);
+		appPrintf("\n");
+		Materials.AddZeroed(SourceMaterials.Num());
+		for (int Index = 0; Index < SourceMaterials.Num(); ++Index)
+		{
+			int SourceIndex = SourceMaterials[Index];
+			Materials[Index] = static_cast<UMaterialInterface*>(Package->CreateReference(SourceIndex));
+		}
+	}
+	else
+#endif
+		Ar << Materials;
 #if DEBUG_SKELMESH
 	for (int i1 = 0; i1 < Materials.Num(); i1++)
 		appPrintf("Material[%d] = %s\n", i1, Materials[i1] ? Materials[i1]->Name : "None");
@@ -2039,6 +2058,10 @@ void USkeletalMesh3::Serialize(FArchive &Ar)
 	}
 #endif // ALIENS_CM
 	Ar << MeshOrigin << RotOrigin;
+#if MEDGE
+	if (Ar.Game == GAME_MirrorEdge)
+		appPrintf("UMODEL_SOURCE_BASIS\t%s\t%d\t%d\t%d\t%d\t%g\t%g\t%g\n", *Package->GetFilename(), PackageIndex, RotOrigin.Pitch, RotOrigin.Yaw, RotOrigin.Roll, MeshOrigin.X, MeshOrigin.Y, MeshOrigin.Z);
+#endif
 #if DISHONORED
 	if (Ar.Game == GAME_Dishonored && Ar.ArVer >= 775)
 	{
@@ -2359,9 +2382,10 @@ void USkeletalMesh3::ConvertMesh()
 
 			// remap material for LOD
 			int MaterialIndex = S.MaterialIndex;
-			if (MaterialIndex >= 0 && MaterialIndex < Info.LODMaterialMap.Num())
+			if ((Package->Game != GAME_MirrorEdge || lod > 0) && MaterialIndex >= 0 && MaterialIndex < Info.LODMaterialMap.Num())
 				MaterialIndex = Info.LODMaterialMap[MaterialIndex];
 
+			appPrintf("UMODEL_SOURCE_SECTION\t%s\t%d\t%d\t%d\t%d\t%d\n", *Package->GetFilename(), PackageIndex, lod, Sec, MaterialIndex, S.NumTriangles);
 			Dst->Material   = (MaterialIndex < Materials.Num()) ? Materials[MaterialIndex] : NULL;
 			Dst->FirstIndex = S.FirstIndex;
 			Dst->NumFaces   = S.NumTriangles;

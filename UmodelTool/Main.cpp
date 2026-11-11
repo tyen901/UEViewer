@@ -1,4 +1,6 @@
 #include "Core.h"
+#include <errno.h>
+#include <limits.h>
 
 #if _WIN32
 #include <signal.h>					// abort handler
@@ -396,6 +398,7 @@ static void PrintUsage()
 			"    -pkgver=nnn     override package version (advanced option!)\n"
 			"    -pkg=package    load extra package (in addition to <package>)\n"
 			"    -obj=object     specify object(s) to load\n"
+			"    -obj-index=n    load a one-based export index from the primary package (repeatable)\n"
 #if HAS_UI
 			"    -gui            force startup UI to appear\n" //?? debug-only option?
 #endif
@@ -795,7 +798,8 @@ int main(int argc, const char **argv)
 
 	static byte mainCmd = CMD_View;
 	static bool bAll = false, hasRootDir = false, forceUI = false;
-	TArray<const char*> packagesToLoad, objectsToLoad;
+	TArray<const char*> packagesToLoad, objectsToLoad, morphPackages;
+	TArray<int> morphIndices, objectIndices;
 	TArray<const char*> params;
 	const char *attachAnimName = NULL;
 	for (int arg = 1; arg < argc; arg++)
@@ -827,7 +831,7 @@ int main(int argc, const char **argv)
 #endif
 			OPT_BOOL ("uncook",  GSettings.Export.SaveUncooked)
 			OPT_BOOL ("groups",  GSettings.Export.SaveGroups)
-			OPT_BOOL ("lods",    GExportLods)
+			OPT_BOOL ("lods",    GSettings.Export.ExportMeshLods)
 			OPT_BOOL ("uc",      GExportScripts)
 			// disable classes
 			OPT_NBOOL("nomesh",  GSettings.Startup.UseSkeletalMesh)
@@ -917,6 +921,23 @@ int main(int argc, const char **argv)
 		{
 			const char *pkg = opt+4;
 			packagesToLoad.Add(pkg);
+		}
+		else if (!strnicmp(opt, "morph-pkg=", 10))
+		{
+			morphPackages.Add(opt+10);
+		}
+		else if (!strnicmp(opt, "morph-index=", 12))
+		{
+			morphIndices.Add(atoi(opt+12));
+		}
+		else if (!strnicmp(opt, "obj-index=", 10))
+		{
+			char* end;
+			errno = 0;
+			long index = strtol(opt + 10, &end, 10);
+			if (end == opt + 10 || *end || errno == ERANGE || index <= 0 || index > INT_MAX)
+				CommandLineError("invalid object export index");
+			objectIndices.Add(static_cast<int>(index));
 		}
 		else if (!strnicmp(opt, "obj=", 4))
 		{
@@ -1176,10 +1197,30 @@ int main(int argc, const char **argv)
 		return 0;					// already displayed when loaded package; extend it?
 	}
 
-	bool bShouldLoadObjects = (mainCmd != CMD_Export) || (objectsToLoad.Num() > 0);
+	bool bShouldLoadObjects = (mainCmd != CMD_Export) || objectsToLoad.Num() || objectIndices.Num();
 
 	// load requested objects if any, or fully load everything
 	UObject::BeginLoad();
+	if (morphPackages.Num() != morphIndices.Num()) appError("Mismatched morph package/index arguments");
+	for (int i = 0; i < morphPackages.Num(); ++i)
+	{
+		UnPackage* package = UnPackage::LoadPackage(morphPackages[i]);
+		if (!package || morphIndices[i] <= 0 || morphIndices[i] > package->Summary.ExportCount)
+			appError("Invalid morph source %s:%d", morphPackages[i], morphIndices[i]);
+		UObject* object = package->CreateExport(morphIndices[i] - 1);
+		if (!object || !object->IsA("MorphTargetSet"))
+			appError("Expected MorphTargetSet at %s:%d", morphPackages[i], morphIndices[i]);
+	}
+	for (int i = 0; i < objectIndices.Num(); ++i)
+	{
+		UnPackage* package = Packages[0];
+		int index = objectIndices[i];
+		if (index > package->Summary.ExportCount)
+			appError("Object export index %d is outside %s", index, *package->GetFilename());
+		UObject* object = package->CreateExport(index - 1);
+		if (!object) appError("Cannot load source export %d from %s", index, *package->GetFilename());
+		Objects.Add(object);
+	}
 	if (objectsToLoad.Num())
 	{
 		// selectively load objects
@@ -1224,7 +1265,7 @@ int main(int argc, const char **argv)
 		}
 		appPrintf("Found %d object(s)\n", totalFound);
 	}
-	else if (bShouldLoadObjects)
+	else if (bShouldLoadObjects && !objectIndices.Num())
 	{
 		// fully load all packages
 		for (int pkg = 0; pkg < Packages.Num(); pkg++)

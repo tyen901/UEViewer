@@ -160,6 +160,7 @@ struct GLTFExportContext
 	const char* MeshName;
 	const CSkeletalMesh* SkelMesh;
 	const CStaticMesh* StatMesh;
+	int LodIndex;
 
 	TArray<BufferData> Data;
 
@@ -196,14 +197,13 @@ struct GLTFExportContext
 
 #define VERT(n)		*OffsetPointer(Verts, (n) * VertexSize)
 
-static void ExportSection(GLTFExportContext& Context, const CBaseMeshLod& Lod, const CMeshVertex* Verts, int SectonIndex, FArchive& Ar)
+static void ExportSection(GLTFExportContext& Context, const CBaseMeshLod& Lod, const CMeshVertex* Verts, int SectionIndex, bool bLast, FArchive& Ar)
 {
 	guard(ExportSection);
 
 	int VertexSize = Context.IsSkeletal() ? sizeof(CSkelMeshVertex) : sizeof(CStaticMeshVertex);
 
-	const CMeshSection& S = Lod.Sections[SectonIndex];
-	bool bLast = (SectonIndex == Lod.Sections.Num()-1);
+	const CMeshSection& S = Lod.Sections[SectionIndex];
 
 	// Remap section indices to local indices
 	CIndexBuffer::IndexAccessor_t GetIndex = Lod.Indices.GetAccessor();
@@ -410,6 +410,59 @@ static void ExportSection(GLTFExportContext& Context, const CBaseMeshLod& Lod, c
 		}
 	}
 
+	// Remap mesh-wide morph deltas to this section's vertices.
+	TArray<int> MorphPositionIndices, MorphNormalIndices;
+	if (Context.IsSkeletal())
+	{
+		for (const CMorphTarget* Morph : Context.SkelMesh->Morphs)
+		{
+			if (Context.LodIndex >= Morph->Lods.Num())
+				appError("Morph %s has no LOD %d", *Morph->Name, Context.LodIndex);
+			const CMorphLod& MorphLod = Morph->Lods[Context.LodIndex];
+			TArray<int> DeltaIndices;
+			DeltaIndices.Init(-1, Lod.NumVerts);
+			for (int i = 0; i < MorphLod.Vertices.Num(); i++)
+			{
+				int SourceIndex = MorphLod.Vertices[i].VertexIndex;
+				if (SourceIndex < 0 || SourceIndex >= Lod.NumVerts || DeltaIndices[SourceIndex] != -1)
+					appError("Morph %s has invalid or duplicate vertex %d", *Morph->Name, SourceIndex);
+				DeltaIndices[SourceIndex] = i;
+			}
+			int PositionIndex = Context.Data.AddZeroed();
+			int NormalIndex = Context.Data.AddZeroed();
+			MorphPositionIndices.Add(PositionIndex);
+			MorphNormalIndices.Add(NormalIndex);
+			BufferData& Positions = Context.Data[PositionIndex];
+			BufferData& Normals = Context.Data[NormalIndex];
+			Positions.Setup(numLocalVerts, "VEC3", BufferData::FLOAT, sizeof(CVec3));
+			Normals.Setup(numLocalVerts, "VEC3", BufferData::FLOAT, sizeof(CVec3));
+			for (int i = 0; i < numLocalVerts; i++)
+			{
+				CVec3 Position, Normal;
+				Position.Zero();
+				Normal.Zero();
+				int DeltaIndex = DeltaIndices[revIndexMap[i]];
+				if (DeltaIndex != -1)
+				{
+					const CMorphVertex& Delta = MorphLod.Vertices[DeltaIndex];
+					Position = Delta.PositionDelta;
+					Normal = Delta.NormalDelta;
+				}
+				TransformPosition(Position);
+				TransformDirection(Normal);
+				Positions.Put(Position);
+				Normals.Put(Normal); // Deltas must not be normalized.
+			}
+			CVec3 Mins, Maxs;
+			ComputeBounds((CVec3*)Positions.Data, numLocalVerts, sizeof(CVec3), Mins, Maxs);
+			char Bounds[256];
+			appSprintf(ARRAY_ARG(Bounds), "[ %.9g, %.9g, %.9g ]", VECTOR_ARG(Mins));
+			Positions.BoundsMin = Bounds;
+			appSprintf(ARRAY_ARG(Bounds), "[ %.9g, %.9g, %.9g ]", VECTOR_ARG(Maxs));
+			Positions.BoundsMax = Bounds;
+		}
+	}
+
 	// Write primitive information to json
 	Ar.Printf(
 		"        {\n"
@@ -442,13 +495,23 @@ static void ExportSection(GLTFExportContext& Context, const CBaseMeshLod& Lod, c
 		);
 	}
 
+	Ar.Printf("          },\n");
+	if (MorphPositionIndices.Num())
+	{
+		Ar.Printf("          \"targets\" : [\n");
+		for (int i = 0; i < MorphPositionIndices.Num(); i++)
+		{
+			Ar.Printf("            { \"POSITION\" : %d, \"NORMAL\" : %d }%s\n",
+				MorphPositionIndices[i], MorphNormalIndices[i], i+1 < MorphPositionIndices.Num() ? "," : "");
+		}
+		Ar.Printf("          ],\n");
+	}
 	Ar.Printf(
-		"          },\n"
 		"          \"indices\" : %d,\n"
 		"          \"material\" : %d\n"
 		"        }%s\n",
-		IndexBufIndex, SectonIndex,
-		SectonIndex < (Lod.Sections.Num()-1) ? "," : ""
+		IndexBufIndex, SectionIndex,
+		bLast ? "" : ","
 	);
 
 	unguard;
@@ -873,12 +936,26 @@ static void ExportMeshLod(GLTFExportContext& Context, const CBaseMeshLod& Lod, c
 		"    {\n"
 		"      \"primitives\" : [\n"
 	);
-	for (int i = 0; i < Lod.Sections.Num(); i++)
+	// Skip empty sections: glTF accessors require nonzero counts.
+	// Preserve the original material indices.
+	int LastSection = Lod.Sections.Num() - 1;
+	while (LastSection >= 0 && Lod.Sections[LastSection].NumFaces == 0)
+		LastSection--;
+	for (int i = 0; i <= LastSection; i++)
 	{
-		ExportSection(Context, Lod, Verts, i, Ar);
+		if (Lod.Sections[i].NumFaces > 0) ExportSection(Context, Lod, Verts, i, i == LastSection, Ar);
+	}
+	Ar.Printf("      ],\n");
+	if (Context.IsSkeletal() && Context.SkelMesh->Morphs.Num())
+	{
+		Ar.Printf("      \"extras\" : { \"targetNames\" : [");
+		for (int i = 0; i < Context.SkelMesh->Morphs.Num(); i++)
+		{
+			Ar.Printf("%s\"%s\"", i ? ", " : "", *Context.SkelMesh->Morphs[i]->Name);
+		}
+		Ar.Printf("] },\n");
 	}
 	Ar.Printf(
-		"      ],\n"
 		"      \"name\" : \"%s\"\n"
 		"    }\n"
 		"  ],\n",
@@ -1018,6 +1095,7 @@ void ExportSkeletalMeshGLTF(const CSkeletalMesh* Mesh)
 			GLTFExportContext Context;
 			Context.MeshName = meshName;
 			Context.SkelMesh = Mesh;
+			Context.LodIndex = Lod;
 
 			FArchive* Ar2 = CreateExportArchive(OriginalMesh, EFileArchiveOptions::Default, "%s.bin", meshName);
 			assert(Ar2);
