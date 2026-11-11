@@ -75,6 +75,82 @@ inline void TransformRotation(CQuat& q)
 	Exchange(q.Y, q.Z);
 }
 
+// A skeletal mesh's RotOrigin rotates its whole mesh frame; UE3 applies it
+// between component and world space, as the viewer does (SkelMeshInstance.cpp).
+// It is baked here, in the glTF basis, so the exported mesh has its authored
+// orientation: vertices, morph deltas, and the root bone (bind and animation).
+struct MeshBaseRotation
+{
+	bool bActive;
+	CAxis Axis;		// glTF basis; Axis[i] is the image of basis vector i
+	CQuat Quat;		// the same rotation as a standard glTF quaternion
+
+	void Setup(const FRotator& RotOrigin)
+	{
+		bActive = RotOrigin.Pitch || RotOrigin.Yaw || RotOrigin.Roll;
+		if (!bActive) return;
+		CAxis Source;
+		RotatorToAxis(RotOrigin, Source);
+		// Conjugate by the Y/Z exchange of TransformPosition.
+		for (int i = 0; i < 3; i++)
+		{
+			const CVec3& Column = Source[i == 1 ? 2 : i == 2 ? 1 : 0];
+			Axis[i].Set(Column[0], Column[2], Column[1]);
+		}
+		// Rotation matrix (columns Axis[i]) to quaternion.
+		const float m00 = Axis[0][0], m11 = Axis[1][1], m22 = Axis[2][2];
+		const float Trace = m00 + m11 + m22;
+		if (Trace > 0)
+		{
+			const float S = sqrt(Trace + 1.0f) * 2;
+			Quat.W = 0.25f * S;
+			Quat.X = (Axis[1][2] - Axis[2][1]) / S;
+			Quat.Y = (Axis[2][0] - Axis[0][2]) / S;
+			Quat.Z = (Axis[0][1] - Axis[1][0]) / S;
+		}
+		else if (m00 > m11 && m00 > m22)
+		{
+			const float S = sqrt(1.0f + m00 - m11 - m22) * 2;
+			Quat.W = (Axis[1][2] - Axis[2][1]) / S;
+			Quat.X = 0.25f * S;
+			Quat.Y = (Axis[1][0] + Axis[0][1]) / S;
+			Quat.Z = (Axis[2][0] + Axis[0][2]) / S;
+		}
+		else if (m11 > m22)
+		{
+			const float S = sqrt(1.0f + m11 - m00 - m22) * 2;
+			Quat.W = (Axis[2][0] - Axis[0][2]) / S;
+			Quat.X = (Axis[1][0] + Axis[0][1]) / S;
+			Quat.Y = 0.25f * S;
+			Quat.Z = (Axis[2][1] + Axis[1][2]) / S;
+		}
+		else
+		{
+			const float S = sqrt(1.0f + m22 - m00 - m11) * 2;
+			Quat.W = (Axis[0][1] - Axis[1][0]) / S;
+			Quat.X = (Axis[2][0] + Axis[0][2]) / S;
+			Quat.Y = (Axis[2][1] + Axis[1][2]) / S;
+			Quat.Z = 0.25f * S;
+		}
+	}
+
+	void Apply(CVec3& v) const
+	{
+		if (bActive) Axis.UnTransformVector(v, v);
+	}
+
+	// Parent the glTF node rotation q under this rotation (Hamilton product).
+	void Apply(CQuat& q) const
+	{
+		if (!bActive) return;
+		const CQuat a = Quat, b = q;
+		q.X = a.W * b.X + a.X * b.W + a.Y * b.Z - a.Z * b.Y;
+		q.Y = a.W * b.Y - a.X * b.Z + a.Y * b.W + a.Z * b.X;
+		q.Z = a.W * b.Z + a.X * b.Y - a.Y * b.X + a.Z * b.W;
+		q.W = a.W * b.W - a.X * b.X - a.Y * b.Y - a.Z * b.Z;
+	}
+};
+
 struct BufferData
 {
 	enum
@@ -164,6 +240,7 @@ struct GLTFExportContext
 	const CStaticMesh* StatMesh;
 	int LodIndex;
 	TArray<const CMorphTarget*> MorphTargets;
+	MeshBaseRotation Base;
 
 	TArray<BufferData> Data;
 
@@ -361,6 +438,8 @@ static void ExportSection(GLTFExportContext& Context, const CBaseMeshLod& Lod, c
 			CVec3 NormalDelta = NormalDeltas[SourceVertexIndex];
 			TransformPosition(PositionDelta);
 			TransformDirection(NormalDelta);
+			Context.Base.Apply(PositionDelta);
+			Context.Base.Apply(NormalDelta);
 			MorphPositionBuf.Put(PositionDelta);
 			MorphNormalBuf.Put(NormalDelta);
 		}
@@ -392,6 +471,9 @@ static void ExportSection(GLTFExportContext& Context, const CBaseMeshLod& Lod, c
 		TransformPosition(Position);
 		TransformDirection(Normal);
 		TransformDirection(Tangent);
+		Context.Base.Apply(Position);
+		Context.Base.Apply((CVec3&)Normal);
+		Context.Base.Apply((CVec3&)Tangent);
 
 		Normal.Normalize();
 		Tangent.Normalize();
@@ -609,6 +691,11 @@ static void ExportSkinData(GLTFExportContext& Context, const CSkelMeshLod& Lod, 
 
 		TransformPosition(bonePos);
 		TransformRotation(boneRot);
+		if (boneIndex == 0)
+		{
+			Context.Base.Apply(bonePos);
+			Context.Base.Apply(boneRot);
+		}
 
 		Ar.Printf(
 			"      \"translation\" : [ %g, %g, %g ],\n"
@@ -842,6 +929,10 @@ static void ExportAnimations(GLTFExportContext& Context, FArchive& Ar)
 				{
 					CVec3 Pos = Sampler.Track->KeyPos[i];
 					TransformPosition(Pos);
+					if (Sampler.BoneNodeIndex - FIRST_BONE_NODE == 0)
+					{
+						Context.Base.Apply(Pos);
+					}
 					DataBuf.Put(Pos);
 				}
 			}
@@ -856,6 +947,7 @@ static void ExportAnimations(GLTFExportContext& Context, FArchive& Ar)
 					if (Sampler.BoneNodeIndex - FIRST_BONE_NODE == 0)
 					{
 						Rot.Conjugate();
+						Context.Base.Apply(Rot);
 					}
 					DataBuf.Put(Rot);
 				}
@@ -893,9 +985,15 @@ static void ExportMeshLod(GLTFExportContext& Context, const CBaseMeshLod& Lod, c
 		"    \"generator\" : \"UE Viewer (umodel) build %s\",\n"
 		"    \"version\" : \"2.0\",\n"
 		"    \"extras\" : { \"shardSourceCoordinateSystem\" : \"Unreal_LH_ZUp\", "
-		"\"shardCoordinateConversion\" : \"SwapYZ\" }\n"
-		"  },\n",
+		"\"shardCoordinateConversion\" : \"SwapYZ\"",
 		STR(GIT_REVISION));
+	if (Context.SkelMesh)
+	{
+		const FRotator& R = Context.SkelMesh->RotOrigin;
+		// Importers read asset extras as strings: "Pitch Yaw Roll" in UE3 units.
+		Ar.Printf(", \"shardAppliedRotOrigin\" : \"%d %d %d\"", R.Pitch, R.Yaw, R.Roll);
+	}
+	Ar.Printf(" }\n  },\n");
 
 	// Scene
 	Ar.Printf(
@@ -1099,6 +1197,7 @@ void ExportSkeletalMeshGLTF(const CSkeletalMesh* Mesh)
 			GLTFExportContext Context;
 			Context.MeshName = meshName;
 			Context.SkelMesh = Mesh;
+			Context.Base.Setup(Mesh->RotOrigin);
 			Context.LodIndex = Lod;
 			for (int MorphIndex = 0; MorphIndex < Mesh->Morphs.Num(); MorphIndex++)
 			{
