@@ -892,8 +892,8 @@ static void ExportMeshLod(GLTFExportContext& Context, const CBaseMeshLod& Lod, c
 		"  \"asset\" : {\n"
 		"    \"generator\" : \"UE Viewer (umodel) build %s\",\n"
 		"    \"version\" : \"2.0\",\n"
-		"    \"extras\" : { \"meueSourceCoordinateSystem\" : \"Unreal_LH_ZUp\", "
-		"\"meueCoordinateConversion\" : \"SwapYZ\" }\n"
+		"    \"extras\" : { \"shardSourceCoordinateSystem\" : \"Unreal_LH_ZUp\", "
+		"\"shardCoordinateConversion\" : \"SwapYZ\" }\n"
 		"  },\n",
 		STR(GIT_REVISION));
 
