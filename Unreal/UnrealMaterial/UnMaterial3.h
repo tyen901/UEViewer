@@ -1313,6 +1313,7 @@ public:
 #define REGISTER_MATERIAL_CLASSES_U3	\
 	REGISTER_CLASS_ALIAS(UMaterial3, UMaterial) \
 	REGISTER_CLASS(UTexture2D)			\
+	REGISTER_CLASS_ALIAS(UTexture2D, UTextureFlipBook) \
 	REGISTER_CLASS(ULightMapTexture2D)	\
 	REGISTER_CLASS_ALIAS(UTextureCube3, UTextureCube) \
 	REGISTER_CLASS(FScalarParameterValue)  \

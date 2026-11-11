@@ -390,6 +390,33 @@ UnPackage::UnPackage(const char *filename, const CGameFileInfo* fileInfo, bool s
 	LoadImportTable();
 	LoadExportTable();
 
+#if MEDGE
+	// Identify big-endian Mirror's Edge packages from their shader platform.
+	// Endianness alone cannot distinguish PS3 from Xbox 360.
+	if (Game == GAME_MirrorEdge && ReverseBytes && GForcePlatform == PLATFORM_UNKNOWN)
+	{
+		for (int Index = 0; Index < Summary.ExportCount; ++Index)
+		{
+			const FObjectExport& Exp = GetExport(Index);
+			if (stricmp(GetClassNameFor(Exp), "ShaderCache")) continue;
+			SetupReader(Index);
+			UObject Header;
+			Header.Package = this;
+			Header.Name = *Exp.ObjectName;
+			Header.Serialize(*this);
+			byte ShaderPlatform;
+			*this << ShaderPlatform;
+			if (ShaderPlatform == 0 || ShaderPlatform == 3 || ShaderPlatform == 4) Platform = PLATFORM_PC;
+			else if (ShaderPlatform == 1) Platform = PLATFORM_PS3;
+			else if (ShaderPlatform == 2) Platform = PLATFORM_XBOX360;
+			else appError("Unsupported big-endian Mirror's Edge shader platform %d in %s", ShaderPlatform, filename);
+			Loader->Platform = Platform;
+			SetStopper(0);
+			break;
+		}
+	}
+#endif
+
 #if UNREAL4
 	// Process Event Driven Loader packages: such packages are split into 2 pieces: .uasset with headers
 	// and .uexp with object's data. At this moment we already have FPackageFileSummary fully loaded,
@@ -801,6 +828,13 @@ FArchive& UnPackage::operator<<(FName &N)
 	unguardf("pos=%08X", Tell());
 }
 
+UObject* UnPackage::CreateReference(int index)
+{
+	if (index < 0) return CreateImport(-index - 1);
+	if (index > 0) return CreateExport(index - 1);
+	return NULL;
+}
+
 FArchive& UnPackage::operator<<(UObject *&Obj)
 {
 	guard(UnPackage::SerializeUObject);
@@ -819,22 +853,7 @@ FArchive& UnPackage::operator<<(UObject *&Obj)
 #endif // UNREAL3 || UNREAL4
 		*this << AR_INDEX(index);
 
-	if (index < 0)
-	{
-//		const FObjectImport &Imp = GetImport(-index-1);
-//		appPrintf("PKG: Import[%s,%d] OBJ=%s CLS=%s\n", GetObjectName(Imp.PackageIndex), index, *Imp.ObjectName, *Imp.ClassName);
-		Obj = CreateImport(-index-1);
-	}
-	else if (index > 0)
-	{
-//		const FObjectExport &Exp = GetExport(index-1);
-//		appPrintf("PKG: Export[%d] OBJ=%s CLS=%s\n", index, *Exp.ObjectName, GetClassNameFor(Exp));
-		Obj = CreateExport(index-1);
-	}
-	else // index == 0
-	{
-		Obj = NULL;
-	}
+	Obj = CreateReference(index);
 	return *this;
 
 	unguard;
