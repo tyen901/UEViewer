@@ -58,21 +58,21 @@ static void ExportMaterial(UUnrealMaterial* Mat, FArchive& Ar, int index, bool b
 
 inline void TransformPosition(CVec3& pos)
 {
-	// UEViewer's converted Mirror's Edge meshes are -Y up and +Z forward.
-	// Emit a standards-compliant glTF basis: +Y up and +Z forward. Unreal's
-	// glTF importer then maps this to the project basis: +Z up and +Y forward.
-	pos[1] *= -1.0f;
+	// UE3 is left-handed, Z-up and centimetres; glTF is right-handed, Y-up
+	// and metres. Swapping Y and Z performs both the up-axis and handedness
+	// conversion. Unreal's glTF importer applies the inverse swap.
+	Exchange(pos[1], pos[2]);
 	pos.Scale(0.01f);
 }
 
 inline void TransformDirection(CVec3& vec)
 {
-	vec[1] *= -1.0f;
+	Exchange(vec[1], vec[2]);
 }
 
 inline void TransformRotation(CQuat& q)
 {
-	q.Y *= -1.0f;			// same basis change as vectors
+	Exchange(q.Y, q.Z);
 }
 
 struct BufferData
@@ -891,7 +891,9 @@ static void ExportMeshLod(GLTFExportContext& Context, const CBaseMeshLod& Lod, c
 	Ar.Printf(
 		"  \"asset\" : {\n"
 		"    \"generator\" : \"UE Viewer (umodel) build %s\",\n"
-		"    \"version\" : \"2.0\"\n"
+		"    \"version\" : \"2.0\",\n"
+		"    \"extras\" : { \"meueSourceCoordinateSystem\" : \"Unreal_LH_ZUp\", "
+		"\"meueCoordinateConversion\" : \"SwapYZ\" }\n"
 		"  },\n",
 		STR(GIT_REVISION));
 
