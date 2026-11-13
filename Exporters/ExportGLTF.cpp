@@ -161,17 +161,29 @@ struct GLTFExportContext
 	const CSkeletalMesh* SkelMesh;
 	const CStaticMesh* StatMesh;
 	int LodIndex;
+	CCoords MeshBasis;
 
 	TArray<BufferData> Data;
 
 	GLTFExportContext()
 	{
 		memset(this, 0, sizeof(*this));
+		MeshBasis = identCoords;
 	}
 
 	inline bool IsSkeletal() const
 	{
 		return SkelMesh != NULL;
+	}
+
+	void TransformRootRotation(CQuat& Rotation) const
+	{
+		CAxis Axis;
+		Rotation.W *= -1;
+		Rotation.ToAxis(Axis);
+		MeshBasis.axis.UnTransformAxis(Axis, Axis);
+		Rotation.FromAxis(Axis);
+		Rotation.W *= -1;
 	}
 
 	// Compare last item of Data with other itest starting with FirstDataIndex, drop the data
@@ -343,6 +355,9 @@ static void ExportSection(GLTFExportContext& Context, const CBaseMeshLod& Lod, c
 		TransformPosition(Position);
 		TransformDirection(Normal);
 		TransformDirection(Tangent);
+		Context.MeshBasis.UnTransformPoint(Position, Position);
+		Context.MeshBasis.axis.UnTransformVector(Normal, Normal);
+		Context.MeshBasis.axis.UnTransformVector(Tangent, Tangent);
 
 		Normal.Normalize();
 		Tangent.Normalize();
@@ -450,6 +465,8 @@ static void ExportSection(GLTFExportContext& Context, const CBaseMeshLod& Lod, c
 				}
 				TransformPosition(Position);
 				TransformDirection(Normal);
+				Context.MeshBasis.axis.UnTransformVector(Position, Position);
+				Context.MeshBasis.axis.UnTransformVector(Normal, Normal);
 				Positions.Put(Position);
 				Normals.Put(Normal); // Deltas must not be normalized.
 			}
@@ -608,6 +625,11 @@ static void ExportSkinData(GLTFExportContext& Context, const CSkelMeshLod& Lod, 
 
 		TransformPosition(bonePos);
 		TransformRotation(boneRot);
+		if (boneIndex == 0)
+		{
+			Context.MeshBasis.UnTransformPoint(bonePos, bonePos);
+			Context.TransformRootRotation(boneRot);
+		}
 
 		Ar.Printf(
 			"      \"translation\" : [ %g, %g, %g ],\n"
@@ -841,6 +863,10 @@ static void ExportAnimations(GLTFExportContext& Context, FArchive& Ar)
 				{
 					CVec3 Pos = Sampler.Track->KeyPos[i];
 					TransformPosition(Pos);
+					if (Sampler.BoneNodeIndex == FIRST_BONE_NODE)
+					{
+						Context.MeshBasis.UnTransformPoint(Pos, Pos);
+					}
 					DataBuf.Put(Pos);
 				}
 			}
@@ -855,6 +881,7 @@ static void ExportAnimations(GLTFExportContext& Context, FArchive& Ar)
 					if (Sampler.BoneNodeIndex - FIRST_BONE_NODE == 0)
 					{
 						Rot.Conjugate();
+						Context.TransformRootRotation(Rot);
 					}
 					DataBuf.Put(Rot);
 				}
@@ -1096,6 +1123,20 @@ void ExportSkeletalMeshGLTF(const CSkeletalMesh* Mesh)
 			Context.MeshName = meshName;
 			Context.SkelMesh = Mesh;
 			Context.LodIndex = Lod;
+			// Match CSkelMeshInstance::SetMesh's mesh-space transform.
+			// Export vertices, root bind pose and morph deltas in that frame so
+			// glTF consumers import the authored geometry without import offsets.
+			CAxis SourceBasis;
+			RotatorToAxis(Mesh->RotOrigin, SourceBasis);
+			for (int AxisIndex = 0; AxisIndex < 3; AxisIndex++)
+			{
+				const CVec3& Axis = SourceBasis[AxisIndex == 1 ? 2 : AxisIndex == 2 ? 1 : 0];
+				Context.MeshBasis.axis[AxisIndex].Set(Axis[0], Axis[2], Axis[1]);
+			}
+			CVec3 Origin;
+			VectorNegate(Mesh->MeshOrigin, Origin);
+			TransformPosition(Origin);
+			Context.MeshBasis.axis.UnTransformVector(Origin, Context.MeshBasis.origin);
 
 			FArchive* Ar2 = CreateExportArchive(OriginalMesh, EFileArchiveOptions::Default, "%s.bin", meshName);
 			assert(Ar2);
