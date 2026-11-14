@@ -41,7 +41,7 @@ static void ExportMaterial(UUnrealMaterial* Mat, FArchive& Ar, int index, bool b
 		"    {\n"
 		"      \"name\" : \"%s\",\n"
 		"      \"pbrMetallicRoughness\" : {\n"
-		"        \"baseColorFactor\" : [ %g, %g, %g, 1.0 ],\n"
+		"        \"baseColorFactor\" : [ %.9g, %.9g, %.9g, 1.0 ],\n"
 		"        \"metallicFactor\" : 0.1,\n"
 		"        \"roughnessFactor\" : 0.5\n"
 		"      }\n"
@@ -347,7 +347,7 @@ static void ExportSection(GLTFExportContext& Context, const CBaseMeshLod& Lod, c
 		// There's some problem: V.Normal.W == 0x80 -> -1.008 instead of -1.0
 		if (Normal.w > 1.001 || Normal.w < -1.001)
 		{
-			appError("%X -> %g\n", V.Normal.Data, Normal.w);
+			appError("%X -> %.9g\n", V.Normal.Data, Normal.w);
 		}
 	#endif
 		Tangent.W = (Normal.W < 0) ? -1 : 1;
@@ -373,9 +373,9 @@ static void ExportSection(GLTFExportContext& Context, const CBaseMeshLod& Lod, c
 	CVec3 Mins, Maxs;
 	ComputeBounds((CVec3*)PositionBuf.Data, numLocalVerts, sizeof(CVec3), Mins, Maxs);
 	char buf[256];
-	appSprintf(ARRAY_ARG(buf), "[ %g, %g, %g ]", VECTOR_ARG(Mins));
+	appSprintf(ARRAY_ARG(buf), "[ %.9g, %.9g, %.9g ]", VECTOR_ARG(Mins));
 	PositionBuf.BoundsMin = buf;
-	appSprintf(ARRAY_ARG(buf), "[ %g, %g, %g ]", VECTOR_ARG(Maxs));
+	appSprintf(ARRAY_ARG(buf), "[ %.9g, %.9g, %.9g ]", VECTOR_ARG(Maxs));
 	PositionBuf.BoundsMax = buf;
 
 	if (Lod.VertexColors)
@@ -431,9 +431,11 @@ static void ExportSection(GLTFExportContext& Context, const CBaseMeshLod& Lod, c
 	{
 		for (const CMorphTarget* Morph : Context.SkelMesh->Morphs)
 		{
-			if (Context.LodIndex >= Morph->Lods.Num())
-				appError("Morph %s has no LOD %d", *Morph->Name, Context.LodIndex);
-			const CMorphLod& MorphLod = Morph->Lods[Context.LodIndex];
+			// UE3 GetMorphVertexIndices ignores targets without this LOD.
+			// Keep glTF target ordering with zero deltas for those targets.
+			const CMorphLod EmptyLod;
+			const CMorphLod& MorphLod = Context.LodIndex < Morph->Lods.Num()
+				? Morph->Lods[Context.LodIndex] : EmptyLod;
 			TArray<int> DeltaIndices;
 			DeltaIndices.Init(-1, Lod.NumVerts);
 			for (int i = 0; i < MorphLod.Vertices.Num(); i++)
@@ -632,8 +634,8 @@ static void ExportSkinData(GLTFExportContext& Context, const CSkelMeshLod& Lod, 
 		}
 
 		Ar.Printf(
-			"      \"translation\" : [ %g, %g, %g ],\n"
-			"      \"rotation\" : [ %g, %g, %g, %g ]\n",
+			"      \"translation\" : [ %.9g, %.9g, %.9g ],\n"
+			"      \"rotation\" : [ %.9g, %.9g, %.9g, %.9g ]\n",
 			bonePos[0], bonePos[1], bonePos[2],
 			boneRot.X, boneRot.Y, boneRot.Z, boneRot.W
 		);
@@ -846,7 +848,7 @@ static void ExportAnimations(GLTFExportContext& Context, FArchive& Ar)
 			// Prepare min/max values for time track, it's required by glTF standard
 			TimeBuf.BoundsMin = "[ 0 ]";
 			char buf[64];
-			appSprintf(ARRAY_ARG(buf), "[ %g ]", LastFrameTime * RateScale);
+			appSprintf(ARRAY_ARG(buf), "[ %.9g ]", LastFrameTime * RateScale);
 			TimeBuf.BoundsMax = buf;
 
 			// Try to reuse TimeBuf from previous tracks

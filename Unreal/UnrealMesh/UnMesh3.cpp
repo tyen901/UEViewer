@@ -2060,7 +2060,7 @@ void USkeletalMesh3::Serialize(FArchive &Ar)
 	Ar << MeshOrigin << RotOrigin;
 #if MEDGE
 	if (Ar.Game == GAME_MirrorEdge)
-		appPrintf("UMODEL_SOURCE_BASIS\t%s\t%d\t%d\t%d\t%d\t%g\t%g\t%g\n", *Package->GetFilename(), PackageIndex, RotOrigin.Pitch, RotOrigin.Yaw, RotOrigin.Roll, MeshOrigin.X, MeshOrigin.Y, MeshOrigin.Z);
+		appPrintf("UMODEL_SOURCE_BASIS\t%s\t%d\t%d\t%d\t%d\t%.9g\t%.9g\t%.9g\n", *Package->GetFilename(), PackageIndex, RotOrigin.Pitch, RotOrigin.Yaw, RotOrigin.Roll, MeshOrigin.X, MeshOrigin.Y, MeshOrigin.Z);
 #endif
 #if DISHONORED
 	if (Ar.Game == GAME_Dishonored && Ar.ArVer >= 775)
@@ -2369,6 +2369,8 @@ void USkeletalMesh3::ConvertMesh()
 
 		// indices
 		Lod->Indices.Initialize(&SrcLod.IndexBuffer.Indices16, &SrcLod.IndexBuffer.Indices32);
+		appPrintf("UMODEL_SOURCE_LOD\t%s\t%d\t%d\t%d\t%d\t%d\n",
+			*Package->GetFilename(), PackageIndex, lod, Lod->NumTexCoords, Lod->NumVerts, Lod->VertexColors != NULL);
 
 		// sections
 		guard(ProcessSections);

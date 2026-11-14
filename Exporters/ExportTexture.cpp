@@ -44,6 +44,7 @@ struct GCC_PACK tgaHdr_t
 bool GNoTgaCompress = false;
 bool GExportPNG = false;
 bool GExportDDS = false;
+bool GExportRawDDS = false;
 
 //?? place this function outside (cannot place to Core - using FArchive)
 
@@ -284,6 +285,35 @@ static void ExportDDS_Worker(FArchive& Ar, CTextureData& TexData, byte* /*pic*/,
 	WriteDDS(Ar, TexData, Slice);
 }
 
+// UE's source-image DDS importer accepts raw pixels and retains their authored
+// mip chain. Use the existing texture decoder for every available cooked mip.
+static void ExportRawDDS_Worker(FArchive& Ar, CTextureData& TexData, byte* /*pic*/, int Slice)
+{
+	const bool IsFloat = PixelFormatInfo[TexData.Format].Float;
+	const int PixelSize = IsFloat ? 16 : 4;
+	nv::DDSHeader Header;
+	Header.setWidth(TexData.Mips[0].USize);
+	Header.setHeight(TexData.Mips[0].VSize);
+	Header.setMipmapCount(TexData.Mips.Num());
+	Header.setPitch(TexData.Mips[0].USize * PixelSize);
+	if (IsFloat)
+		Header.setFourCC(116, 0, 0, 0); // D3DFMT_A32B32G32R32F
+	else
+		Header.setPixelFormat(32, 0xFF, 0xFF00, 0xFF0000, 0xFF000000);
+	byte HeaderBuffer[128];
+	WriteDDSHeader(HeaderBuffer, Header);
+	Ar.Serialize(HeaderBuffer, sizeof(HeaderBuffer));
+	for (int MipIndex = 0; MipIndex < TexData.Mips.Num(); ++MipIndex)
+	{
+		const CMipMap& Mip = TexData.Mips[MipIndex];
+		byte* Pixels = TexData.Decompress(MipIndex, Slice);
+		if (!Pixels)
+			appError("Failed to decode %s mip %d", TexData.GetObjectName(), MipIndex);
+		Ar.Serialize(Pixels, Mip.USize * Mip.VSize * PixelSize);
+		delete[] Pixels;
+	}
+}
+
 static void ExportHDR_Worker(FArchive& Ar, CTextureData& TexData, byte* pic, int /*Slice*/)
 {
 	WriteHDR(Ar, TexData.Mips[0].USize, TexData.Mips[0].VSize, pic);
@@ -357,7 +387,13 @@ struct CTextureExportWorker
 
 		const char* Ext = NULL;
 
-		if (GExportDDS && PixelFormatInfo[Format].IsDXT())
+		if (GExportRawDDS)
+		{
+			Func = ExportRawDDS_Worker;
+			bNeedDecompressedData = false;
+			Ext = "dds";
+		}
+		else if (GExportDDS && PixelFormatInfo[Format].IsDXT())
 		{
 			Func = ExportDDS_Worker;
 			bNeedDecompressedData = false;

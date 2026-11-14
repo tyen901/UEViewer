@@ -42,6 +42,7 @@ extern bool GExportLods;
 extern bool GNoTgaCompress;
 extern bool GExportPNG;
 extern bool GExportDDS;
+extern bool GExportRawDDS;
 extern bool GUncook;
 extern bool GUseGroups;
 extern bool GDontOverwriteFiles;
