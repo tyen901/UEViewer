@@ -209,6 +209,57 @@ struct GLTFExportContext
 
 #define VERT(n)		*OffsetPointer(Verts, (n) * VertexSize)
 
+struct FSectionFace
+{
+	int Corners[3];
+	int FaceIndex;
+
+	static int Compare(const FSectionFace& A, const FSectionFace& B)
+	{
+		for (int c = 0; c < 3; c++)
+			if (A.Corners[c] != B.Corners[c]) return A.Corners[c] < B.Corners[c] ? -1 : 1;
+		return 0;
+	}
+};
+
+static void BuildSectionTopology(const CBaseMeshLod& Lod, const CMeshSection& Section,
+                                 TArray<int>& Indices, TArray<int>& SourceVertices)
+{
+	auto GetIndex = Lod.Indices.GetAccessor();
+	TArray<int> Remap;
+	Remap.Init(-1, Lod.NumVerts);
+	TArray<FSectionFace> Faces;
+	Faces.AddUninitialized(Section.NumFaces);
+	Indices.AddUninitialized(Section.NumFaces * 3);
+	for (int f = 0; f < Section.NumFaces; f++)
+	{
+		auto& Face = Faces[f];
+		Face.FaceIndex = f;
+		for (int c = 0; c < 3; c++)
+		{
+			int Source = GetIndex(Section.FirstIndex + f*3 + c);
+			if (Remap[Source] == -1) Remap[Source] = SourceVertices.Add(Source);
+			Face.Corners[c] = Indices[f*3 + c] = Remap[Source];
+		}
+		if (Face.Corners[0] > Face.Corners[1]) Exchange(Face.Corners[0], Face.Corners[1]);
+		if (Face.Corners[1] > Face.Corners[2]) Exchange(Face.Corners[1], Face.Corners[2]);
+		if (Face.Corners[0] > Face.Corners[1]) Exchange(Face.Corners[0], Face.Corners[1]);
+	}
+	// Authoring importers merge coincident faces with the same three vertex IDs.
+	// Give each repeated face independent corners without changing its winding or attributes.
+	Faces.Sort(FSectionFace::Compare);
+	for (int f = 1; f < Faces.Num(); f++)
+	{
+		if (FSectionFace::Compare(Faces[f-1], Faces[f])) continue;
+		for (int c = 0; c < 3; c++)
+		{
+			int Slot = Faces[f].FaceIndex * 3 + c;
+			int Source = SourceVertices[Indices[Slot]];
+			Indices[Slot] = SourceVertices.Add(Source);
+		}
+	}
+}
+
 static void ExportSection(GLTFExportContext& Context, const CBaseMeshLod& Lod, const CMeshVertex* Verts, int SectionIndex, bool bLast, FArchive& Ar)
 {
 	guard(ExportSection);
@@ -217,20 +268,10 @@ static void ExportSection(GLTFExportContext& Context, const CBaseMeshLod& Lod, c
 
 	const CMeshSection& S = Lod.Sections[SectionIndex];
 
-	// Remap section indices to local indices
-	CIndexBuffer::IndexAccessor_t GetIndex = Lod.Indices.GetAccessor();
-	TArray<int> indexRemap; // old vertex index -> new vertex index
-	indexRemap.Init(-1, Lod.NumVerts);
-	int numLocalVerts = 0;
-	int numLocalIndices = S.NumFaces * 3;
-	for (int idx = 0; idx < numLocalIndices; idx++)
-	{
-		int vertIndex = GetIndex(S.FirstIndex + idx);
-		if (indexRemap[vertIndex] == -1)
-		{
-			indexRemap[vertIndex] = numLocalVerts++;
-		}
-	}
+	TArray<int> localIndices, revIndexMap;
+	BuildSectionTopology(Lod, S, localIndices, revIndexMap);
+	int numLocalIndices = localIndices.Num();
+	int numLocalVerts = revIndexMap.Num();
 
 	// Prepare buffers
 	int IndexBufIndex = Context.Data.AddZeroed();
@@ -290,21 +331,12 @@ static void ExportSection(GLTFExportContext& Context, const CBaseMeshLod& Lod, c
 		WeightsBuf->Setup(numLocalVerts, "VEC4", BufferData::UNSIGNED_BYTE, sizeof(uint32), /*InNormalized=*/ true);
 	}
 
-	// Prepare and build indices
-	TArray<int> localIndices;
-	localIndices.AddUninitialized(numLocalIndices);
-	int* pIndex = localIndices.GetData();
-	for (int i = 0; i < numLocalIndices; i++)
-	{
-		*pIndex++ = GetIndex(S.FirstIndex + i);
-	}
-
 	if (numLocalVerts <= 65536)
 	{
 		IndexBuf.Setup(numLocalIndices, "SCALAR", BufferData::UNSIGNED_SHORT, sizeof(uint16));
 		for (int idx = 0; idx < numLocalIndices; idx++)
 		{
-			IndexBuf.Put<uint16>(indexRemap[localIndices[idx]]);
+			IndexBuf.Put<uint16>(localIndices[idx]);
 		}
 	}
 	else
@@ -312,20 +344,7 @@ static void ExportSection(GLTFExportContext& Context, const CBaseMeshLod& Lod, c
 		IndexBuf.Setup(numLocalIndices, "SCALAR", BufferData::UNSIGNED_INT, sizeof(uint32));
 		for (int idx = 0; idx < numLocalIndices; idx++)
 		{
-			IndexBuf.Put<uint32>(indexRemap[localIndices[idx]]);
-		}
-	}
-
-	// Build reverse index map for fast lookup of vertex by its new index.
-	// It maps new vertex index to old vertex index.
-	TArray<int> revIndexMap;
-	revIndexMap.AddUninitialized(numLocalVerts);
-	for (int i = 0; i < indexRemap.Num(); i++)
-	{
-		int newIndex = indexRemap[i];
-		if (newIndex != -1)
-		{
-			revIndexMap[newIndex] = i;
+			IndexBuf.Put<uint32>(localIndices[idx]);
 		}
 	}
 

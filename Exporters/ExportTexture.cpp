@@ -531,6 +531,24 @@ void ExportTexture(const UUnrealMaterial* Tex)
 	if (IsObjectExported(Tex))
 		return;
 
+#if UNREAL3
+	// A packed UE3 texture may still carry its original editable PNG, even without cooked mips.
+	if (GExportPNG && !GExportDDS && !GExportRawDDS && Tex->IsA("Texture2D"))
+	{
+		const FByteBulkData& Source = static_cast<const UTexture2D*>(Tex)->SourceArt;
+		const byte Signature[] = { 137, 'P', 'N', 'G', 13, 10, 26, 10 };
+		if (Source.BulkData && Source.ElementCount >= 24 && !memcmp(Source.BulkData, Signature, sizeof(Signature)))
+		{
+			if (FArchive* Ar = CreateExportArchive(Tex, EFileArchiveOptions::Default, "%s.png", Tex->Name))
+			{
+				Ar->Serialize(Source.BulkData, Source.ElementCount);
+				delete Ar;
+			}
+			return;
+		}
+	}
+#endif
+
 	//todo: performance warning: when GDontOverwriteFiles is set, and file already exists - code will
 	//todo: execute slow GetTextureData() anyway and then drop data.
 
