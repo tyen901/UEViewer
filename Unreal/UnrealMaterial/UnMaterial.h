@@ -301,6 +301,15 @@ public:
 		Ar.Serialize(ObjName, Len);
 	}
 
+	virtual bool IsTexture() const
+	{
+		return false;
+	}
+	virtual bool IsTextureCube() const
+	{
+		return false;
+	}
+
 #if RENDERING
 	UUnrealMaterial()
 	:	DrawTimestamp(0)
@@ -320,14 +329,6 @@ public:
 		return false;
 	}
 	virtual bool Bind()
-	{
-		return false;
-	}
-	virtual bool IsTexture() const
-	{
-		return false;
-	}
-	virtual bool IsTextureCube() const
 	{
 		return false;
 	}

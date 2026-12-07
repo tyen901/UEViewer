@@ -1,7 +1,9 @@
 #define DO_GUARD		1
 //#define MAX_DEBUG		1		// Maximal debugging level
 //#define DEBUG_MEMORY	1
+#ifndef RENDERING
 #define RENDERING		1
+#endif
 #define THREADING		1
 #define PROFILE			1
 #define DECLARE_VIEWER_PROPS	1

@@ -33,10 +33,16 @@ CPP_STD = c++14				# allow modern C++ features
 							#!! todo: the standard has been changed for clang on macOS, check for "CPP_STD" below!
 
 !if "$COMPILER" eq "VisualC"
-	!if !defined(CPP_EXCEPT)
-		CPP_EXCEPT = 0									# used with WIN32_USE_SEH in Core.h
+	!if defined(HEADLESS)
+		LIBC = static
+		CPP_EXCEPT = 1
+		WINXP = 0
+	!else
+		!if !defined(CPP_EXCEPT)
+			CPP_EXCEPT = 0								# used with WIN32_USE_SEH in Core.h
+		!endif
+		WINXP = 1
 	!endif
-	WINXP      = 1										# we're not using any modern Win32 features, so allow to worn at WinXP
 	OPTIONS = -GS- -GR-
 #	WARNINGS += -W4										# maximal warning level for Visual C++
 	WDKCRT = $R/../Libs/msvcrt
@@ -62,7 +68,9 @@ CPP_STD = c++14				# allow modern C++ features
 		STDLIBS += pthread
 	!endif
 	!if "$PLATFORM" ne "osx"
-		STDLIBS += GL
+		!if !defined(HEADLESS)
+			STDLIBS += GL
+		!endif
 	!else
 		CPP_STD = c++2a									# https://github.com/gildor2/UEViewer/issues/183#issuecomment-846745134
 	!endif
@@ -102,6 +110,10 @@ OBJDIR = $R/obj/libs-$PLATFORM
 
 !if ("$OLDCRT" eq "1") && ("$COMPILER" eq "VisualC")
 	OBJDIR = $R/obj/libs-$PLATFORM-msvcrt
+!endif
+
+!if defined(HEADLESS)
+	OBJDIR = $OBJDIR-headless
 !endif
 
 push(INCLUDES)
@@ -167,7 +179,9 @@ pop(INCLUDES)
 pop(DEFINES)
 
 # SDL2
+!if !defined(HEADLESS)
 !include $R/libs/SDL2/SDL2.project
+!endif
 
 # oodle SDK support
 !include $R/libs/oodle/oodle.project
@@ -195,6 +209,9 @@ sources(UE4_LIBS) = {
 #------------------------------------------------
 
 OBJDIR     = $R/obj/$PRJ-$PLATFORM
+!if defined(HEADLESS)
+	OBJDIR = $OBJDIR-headless
+!endif
 INCLUDES  += . $R/Core $R/Unreal $LIBINCLUDES
 OPTIONS   += $WARNINGS
 

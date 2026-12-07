@@ -1,3 +1,8 @@
+#ifndef _WIN32
+#include <chrono>
+#include <thread>
+#endif
+
 #include "Core.h"
 
 #if THREADING
@@ -236,7 +241,8 @@ void CThread::Start()
 
 /*static*/ void CThread::Sleep(int milliseconds)
 {
-	SDL_Delay(milliseconds); //todo: implement in other way
+	if (milliseconds > 0) std::this_thread::sleep_for(std::chrono::milliseconds(milliseconds));
+	else std::this_thread::yield();
 }
 
 /*static*/ int CThread::GetLogicalCPUCount()

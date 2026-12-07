@@ -12,8 +12,6 @@ void ExportMaterial(const UUnrealMaterial* Mat)
 {
 	guard(ExportMaterial);
 
-#if RENDERING				// requires UUnrealMaterial::GetParams()
-
 	if (!Mat) return;
 
 	if (Mat->IsTextureCube())
@@ -28,8 +26,7 @@ void ExportMaterial(const UUnrealMaterial* Mat)
 		return;
 	}
 
-	//todo: handle Mat->IsTexture(), Mat->IsTextureCube() to select exporter code
-	//todo: remove separate texture handling from Main.cpp exporter registraction
+#if RENDERING				// requires UUnrealMaterial::GetParams()
 
 	TArray<UUnrealMaterial*> AllTextures;
 	Mat->AppendReferencedTextures(AllTextures, false);

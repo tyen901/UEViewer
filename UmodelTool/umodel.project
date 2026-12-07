@@ -14,8 +14,10 @@ INCLUDES += $UMODEL UI
 	IS_WINDOWS = 0
 !endif
 
-# Allow GUI for Windows platform
-!if "$IS_WINDOWS" eq "1"
+# HEADLESS builds the CLI without the renderer and windowing libraries.
+!if defined(HEADLESS)
+	DEFINES += RENDERING=0 HAS_UI=0
+!elif "$IS_WINDOWS" eq "1"
 	DEFINES += HAS_UI=1
 !endif
 
@@ -33,7 +35,7 @@ sources(MAIN) = {
 	MeshInstance/*.cpp
 	Core/*.cpp
 	$UMODEL/*.cpp
-!if "$IS_WINDOWS" eq "1"
+!if "$IS_WINDOWS" eq "1" && !defined(HEADLESS)
 	UI/*.cpp
 	$UMODEL/res/umodel.rc
 !endif

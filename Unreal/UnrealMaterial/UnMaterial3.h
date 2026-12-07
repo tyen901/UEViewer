@@ -222,12 +222,10 @@ public:
 	void Serialize4(FArchive& Ar);
 #endif
 
-#if RENDERING
 	virtual bool IsTexture() const
 	{
 		return true;
 	}
-#endif // RENDERING
 };
 
 // Note: real enumeration values are not important for UE3/UE4 because these values are serialized
@@ -566,11 +564,11 @@ public:
 	virtual bool Bind();
 	virtual void GetParams(CMaterialParams &Params) const;
 	virtual void Release();
+#endif // RENDERING
 	virtual bool IsTextureCube() const
 	{
 		return true;
 	}
-#endif // RENDERING
 };
 
 
@@ -587,11 +585,11 @@ public:
 	virtual bool Bind();
 	virtual void GetParams(CMaterialParams &Params) const;
 	virtual void Release();
+#endif // RENDERING
 	virtual bool IsTextureCube() const
 	{
 		return true;
 	}
-#endif // RENDERING
 };
 
 #endif // UNREAL4

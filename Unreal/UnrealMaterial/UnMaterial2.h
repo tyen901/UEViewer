@@ -355,12 +355,10 @@ public:
 #endif
 	END_PROP_TABLE
 
-#if RENDERING
 	virtual bool IsTexture() const
 	{
 		return true;
 	}
-#endif // RENDERING
 };
 
 
@@ -560,11 +558,11 @@ public:
 	virtual bool Bind();
 	virtual void GetParams(CMaterialParams &Params) const;
 	virtual void Release();
+#endif // RENDERING
 	virtual bool IsTextureCube() const
 	{
 		return true;
 	}
-#endif // RENDERING
 };
 
 enum EOutputBlending
