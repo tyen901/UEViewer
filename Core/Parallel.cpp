@@ -7,6 +7,7 @@
 
 #if THREADING
 
+
 #ifdef _WIN32
 
 #include <Windows.h>
@@ -410,7 +411,7 @@ class CPoolThread : public CThread
 {
 public:
 	// Flag showing if this thead is doing something or not
-	bool bBusy = false;
+	volatile int bBusy = 0;
 	bool bShutdown = false;
 
 	void AssignTaskAndWake(ThreadTask inTask, void* inData, CSemaphore* inFence)
@@ -430,16 +431,14 @@ public:
 protected:
 	virtual void Run()
 	{
-		bBusy = false;
-
+		// The pool reserves this worker before Start; do not publish it as idle here.
 		while (true)
 		{
 			// Wait for signal to start
 			sem.Wait();
 			if (bShutdown) break;
 
-			// Execute task
-			bBusy = true;
+			// Execute the task reserved by the pool.
 			task(taskData);
 			if (fence) fence->Signal();
 
@@ -451,7 +450,7 @@ protected:
 			}
 
 			// Return thread to pool
-			bBusy = false;
+			InterlockedDecrement(&bBusy);
 			InterlockedDecrement(&NumWorkingThreads);
 		}
 		//todo: May be CThread should destroy itself when worker function completed? Just not using CThread anywhere else.
@@ -491,9 +490,9 @@ CPoolThread* AllocateFreeThread()
 	for (int i = 0; i < NumPoolThreads; i++)
 	{
 		CPoolThread* Thread = Pool[i];
-		if (!Thread->bBusy)
+		if (!InterlockedAdd(&Thread->bBusy, 0))
 		{
-			Thread->bBusy = true;
+			InterlockedIncrement(&Thread->bBusy);
 			InterlockedIncrement(&CPoolThread::NumWorkingThreads);
 			return Thread;
 		}
@@ -516,7 +515,7 @@ CPoolThread* AllocateFreeThread()
 	{
 		CPoolThread* NewThread = new CPoolThread();
 
-		NewThread->bBusy = true;
+		NewThread->bBusy = 1;
 		Pool[NumPoolThreads++] = NewThread;
 		InterlockedIncrement(&CPoolThread::NumWorkingThreads);
 
