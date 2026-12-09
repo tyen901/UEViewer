@@ -455,14 +455,18 @@ static void ExportSection(GLTFExportContext& Context, const CBaseMeshLod& Lod, c
 			const CMorphLod EmptyLod;
 			const CMorphLod& MorphLod = Context.LodIndex < Morph->Lods.Num()
 				? Morph->Lods[Context.LodIndex] : EmptyLod;
-			TArray<int> DeltaIndices;
-			DeltaIndices.Init(-1, Lod.NumVerts);
-			for (int i = 0; i < MorphLod.Vertices.Num(); i++)
+			struct FVertexDelta { CVec3 Position, Normal; };
+			TArray<FVertexDelta> Deltas;
+			Deltas.AddZeroed(Lod.NumVerts);
+			for (const CMorphVertex& Delta : MorphLod.Vertices)
 			{
-				int SourceIndex = MorphLod.Vertices[i].VertexIndex;
-				if (SourceIndex < 0 || SourceIndex >= Lod.NumVerts || DeltaIndices[SourceIndex] != -1)
-					appError("Morph %s has invalid or duplicate vertex %d", *Morph->Name, SourceIndex);
-				DeltaIndices[SourceIndex] = i;
+				// The cooked morph may target a larger source LOD than the rendered mesh.
+				// UE3 accumulates only deltas whose source vertex exists in this LOD.
+				int Source = Delta.VertexIndex;
+				if (Source < 0 || Source >= Lod.NumVerts) continue;
+				FVertexDelta& Dest = Deltas[Source];
+				VectorAdd(Dest.Position, Delta.PositionDelta, Dest.Position);
+				VectorAdd(Dest.Normal, Delta.NormalDelta, Dest.Normal);
 			}
 			int PositionIndex = Context.Data.AddZeroed();
 			int NormalIndex = Context.Data.AddZeroed();
@@ -474,16 +478,8 @@ static void ExportSection(GLTFExportContext& Context, const CBaseMeshLod& Lod, c
 			Normals.Setup(numLocalVerts, "VEC3", BufferData::FLOAT, sizeof(CVec3));
 			for (int i = 0; i < numLocalVerts; i++)
 			{
-				CVec3 Position, Normal;
-				Position.Zero();
-				Normal.Zero();
-				int DeltaIndex = DeltaIndices[revIndexMap[i]];
-				if (DeltaIndex != -1)
-				{
-					const CMorphVertex& Delta = MorphLod.Vertices[DeltaIndex];
-					Position = Delta.PositionDelta;
-					Normal = Delta.NormalDelta;
-				}
+				const FVertexDelta& Delta = Deltas[revIndexMap[i]];
+				CVec3 Position = Delta.Position, Normal = Delta.Normal;
 				TransformPosition(Position);
 				TransformDirection(Normal);
 				Context.MeshBasis.axis.UnTransformVector(Position, Position);
